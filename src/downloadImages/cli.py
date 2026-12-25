@@ -200,8 +200,23 @@ def main(argv: list[str] | None = None) -> int:
     # Command line options.
     if argv is None:
         argv = sys.argv
-    else:
-        sys.argv.extend(argv)
+
+    if argv[1:2] == ["--gui"]:
+        gui_parser = ArgumentParser(description="Open the downloadImages graphical interface.")
+        gui_parser.add_argument("--gui", action="store_true", help="Open the graphical interface.")
+        gui_parser.add_argument(
+            "--no-restore-state", action="store_true",
+            help="Start the graphical interface without restoring saved fields.",
+        )
+        gui_args = gui_parser.parse_args(argv[1:])
+        try:
+            from .gui import main as gui_main
+        except ModuleNotFoundError as error:
+            if error.name not in ("tkinter", "_tkinter"):
+                raise
+            sys.stderr.write("The graphical interface requires Python with Tkinter installed.\n")
+            return 2
+        return gui_main(restore_state=not gui_args.no_restore_state)
 
     program_name = os.path.basename(sys.argv[0])
     program_version = f"v{__version__}"
@@ -225,7 +240,9 @@ USAGE
     try:
         # Setup argument parser
         parser = ArgumentParser(
-            description=program_license, formatter_class=RawDescriptionHelpFormatter)
+            description=program_license,
+            epilog="Use --gui [--no-restore-state] to open the graphical interface.",
+            formatter_class=RawDescriptionHelpFormatter)
         parser.add_argument("-v", "--verbose", dest="verbose", action="count",
                             default=0, help="set verbosity level [default: %(default)s]")
         parser.add_argument("-t", "--tag", dest="tag", default="Downloaded Images",

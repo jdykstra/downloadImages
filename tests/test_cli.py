@@ -1,11 +1,28 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from downloadImages.cli import _do_download, main
 
 
 class CliMainTests(unittest.TestCase):
+
+    def test_gui_dispatch_and_restore_flag(self):
+        gui_main = Mock(return_value=0)
+        with patch.dict("sys.modules", {"downloadImages.gui": SimpleNamespace(main=gui_main)}):
+            self.assertEqual(main(["downloadImages", "--gui"]), 0)
+            self.assertEqual(main(["downloadImages", "--gui", "--no-restore-state"]), 0)
+        self.assertEqual(gui_main.call_args_list[0].kwargs, {"restore_state": True})
+        self.assertEqual(gui_main.call_args_list[1].kwargs, {"restore_state": False})
+
+    def test_cli_does_not_access_gui(self):
+        gui_main = Mock()
+        image_db = SimpleNamespace(file_type_count={})
+        with patch.dict("sys.modules", {"downloadImages.gui": SimpleNamespace(main=gui_main)}), patch(
+            "downloadImages.cli._do_download", return_value=(image_db, False)
+        ), patch("downloadImages.cli.os.path.exists", return_value=True):
+            self.assertEqual(main(["downloadImages", "C:/dest"]), 0)
+        gui_main.assert_not_called()
 
     def test_main_skips_lightroom_ingest_when_no_stills_or_motions_exist(self):
         image_db = SimpleNamespace(file_type_count={})
