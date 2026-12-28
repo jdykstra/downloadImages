@@ -9,7 +9,7 @@ the DaVinciResolveScript module could not be found via the PYTHONPATH environmen
 import sys
 
 def load_source(module_name, file_path):
-    if sys.version_info[0] >= 3 and sys.version_info[1] >= 5:
+    if sys.version_info >= (3, 5):
         import importlib.util
 
         module = None
