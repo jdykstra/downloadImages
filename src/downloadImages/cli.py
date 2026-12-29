@@ -55,6 +55,25 @@ def _print_warning(message: str) -> bool:
     return True
 
 
+def _file_type_count_from_dir(directory: str) -> dict[str, int]:
+    """Count still/motion files already present in a destination directory.
+
+    Downloaded files are copied flat into the destination directory, so a
+    flat scan is enough.  This lets --post-only work without the image
+    database that a download would have created.
+    """
+    counts: dict[str, int] = {}
+    known_types = STILL_FILE_TYPES + MOTION_FILE_TYPES
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if not entry.is_file():
+                continue
+            ext = os.path.splitext(entry.name)[1].lstrip(".").upper()
+            if ext in known_types:
+                counts[ext] = counts.get(ext, 0) + 1
+    return counts
+
+
 def _wait_for_ingest_confirmation() -> bool:
     prompt = (
         Fore.YELLOW
@@ -254,7 +273,7 @@ USAGE
         parser.add_argument("-a", "--automate", dest="automate",
                             action='store_true', help="Import all images into Lightroom and motion clips into DaVinci Resolve.")
         parser.add_argument("-p", "--post-only", dest="post_only", action='store_true',
-                            help="Skip copying and only perform post-processing steps (automate).")
+                            help="Skip copying and only perform post-processing steps (implies --automate).")
         parser.add_argument('-V', '--version', action='version',
                             version=program_version_message)
         parser.add_argument("destinations", nargs='+',
@@ -303,14 +322,23 @@ USAGE
             image_db, warnings_shown = _do_download(args, destination_dirs)
             if image_db is None:
                 return 2
+            file_type_count = image_db.file_type_count
         else:
-            image_db = None
+            # No download means no image database; work out what is already
+            # in the (first) destination directory instead.  Both Lightroom
+            # and Resolve ingest from that directory.
             warnings_shown = False
+            if not os.path.isdir(destination_dirs[0]):
+                print(
+                    f"Error:  Destination directory \"{destination_dirs[0]}\" doesn't exist; "
+                    "nothing to post-process.")
+                play_notification_sound()
+                return 2
+            file_type_count = _file_type_count_from_dir(destination_dirs[0])
 
-        file_type_count = image_db.file_type_count if image_db is not None else {}
         has_stills = any(ext in STILL_FILE_TYPES for ext in file_type_count)
         has_motions = any(ext in MOTION_FILE_TYPES for ext in file_type_count)
-        should_automate_post_processing = args.automate and (has_stills or has_motions)
+        should_automate_post_processing = (args.automate or args.post_only) and (has_stills or has_motions)
 
         if warnings_shown and should_automate_post_processing:
             if not _wait_for_ingest_confirmation():
@@ -329,7 +357,7 @@ USAGE
                           os.path.join(args.destinations[0], dir_name) + "\"")
 
         # Launch DaVinci Resolve to ingest all motion clips.  This will run asynchronously.
-        if args.automate and has_motions:
+        if should_automate_post_processing and has_motions:
             print(f"Ingesting motion to Resolve project {args.tag}...")
             today = datetime.date.today()
             day_stamp = str(today.month) + "-" + str(today.day)

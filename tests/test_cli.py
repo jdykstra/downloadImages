@@ -1,3 +1,6 @@
+import datetime
+import os
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -102,3 +105,67 @@ class CliMainTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result[0], image_db)
         self.assertFalse(result[1])
+
+
+class CliPostOnlyTests(unittest.TestCase):
+    """--post-only must post-process files already in the destination dir,
+    without the image database a download would have created (issue #9)."""
+
+    def _make_destination(self, tmp, filenames):
+        today = datetime.date.today()
+        dest_dir = os.path.join(
+            tmp, f"{today.month}-{today.day} Downloaded Images")
+        os.makedirs(dest_dir)
+        for name in filenames:
+            with open(os.path.join(dest_dir, name), "wb"):
+                pass
+        return dest_dir
+
+    def _run_post_only(self, tmp, extra_args=()):
+        with patch("downloadImages.cli._do_download") as download_mock, patch(
+            "downloadImages.cli.os.system"
+        ) as os_system_mock, patch(
+            "downloadImages.cli.ingestMotionClips"
+        ) as ingest_motion_mock, patch(
+            "downloadImages.cli.play_notification_sound"
+        ):
+            result = main(["downloadImages", "-p", *extra_args, tmp])
+        download_mock.assert_not_called()
+        return result, os_system_mock, ingest_motion_mock
+
+    def test_post_only_ingests_stills_and_motions_without_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_destination(
+                tmp, ["DSC_0001.NEF", "DSC_0001.xmp", "CLIP.mov"])
+            result, os_system_mock, ingest_motion_mock = self._run_post_only(tmp)
+
+        self.assertEqual(result, 0)
+        os_system_mock.assert_called_once()
+        ingest_motion_mock.assert_called_once()
+
+    def test_post_only_stills_only_skips_resolve_ingest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_destination(tmp, ["DSC_0001.JPG", "DSC_0001.xmp"])
+            result, os_system_mock, ingest_motion_mock = self._run_post_only(
+                tmp, extra_args=("-a",))
+
+        self.assertEqual(result, 0)
+        os_system_mock.assert_called_once()
+        ingest_motion_mock.assert_not_called()
+
+    def test_post_only_with_no_media_does_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_destination(tmp, ["notes.txt", "DSC_0001.xmp"])
+            result, os_system_mock, ingest_motion_mock = self._run_post_only(tmp)
+
+        self.assertEqual(result, 0)
+        os_system_mock.assert_not_called()
+        ingest_motion_mock.assert_not_called()
+
+    def test_post_only_missing_destination_dir_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, os_system_mock, ingest_motion_mock = self._run_post_only(tmp)
+
+        self.assertEqual(result, 2)
+        os_system_mock.assert_not_called()
+        ingest_motion_mock.assert_not_called()
